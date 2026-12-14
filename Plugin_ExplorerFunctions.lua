@@ -2460,13 +2460,26 @@ TOOL_DEFS.ui_editor = {
 		end)
 		paintInvert()
 
-		-- D-Pad (top-right)
+		-- D-Pad cluster (top-right). A transparent wrapper owns the hover-hide and
+		-- is sized to enclose the 88x88 pad PLUS the 8px the corner eye overhangs on
+		-- the top and right, so the whole cluster is one uninterrupted hover region
+		-- (no flicker / gap when the cursor crosses onto the overhanging eye).
+		local padWrap = Instance.new("Frame")
+		padWrap.BackgroundTransparency = 1
+		padWrap.Active = true
+		padWrap.AnchorPoint = Vector2.new(1, 0)
+		padWrap.Position = UDim2.new(1, -4, 0, 4)
+		padWrap.Size = UDim2.new(0, 96, 0, 96)
+		padWrap.Parent = parent
+
 		local pad = Instance.new("Frame")
 		pad.BackgroundTransparency = 1
-		pad.AnchorPoint = Vector2.new(1, 0)
-		pad.Position = UDim2.new(1, -12, 0, 12)
+		-- Inside the wrapper, offset down 8px and left 0 so the pad keeps its exact
+		-- previous on-screen spot (12px from the top/right of the page).
+		pad.AnchorPoint = Vector2.new(0, 0)
+		pad.Position = UDim2.new(0, 0, 0, 8)
 		pad.Size = UDim2.new(0, 88, 0, 88)
-		pad.Parent = parent
+		pad.Parent = padWrap
 
 		local function addArrow(text, x, y, axis, dir)
 			local b = createBtnVisual(pad, text)
@@ -2488,77 +2501,44 @@ TOOL_DEFS.ui_editor = {
 		addArrow("→", 60, 30, "x", 1)
 		addArrow("↓", 30, 60, "y", 1)
 
-		-- Hovering anywhere over the D-Pad hides Studio's selection outline (arms +
-		-- deselects the current selection); leaving re-selects it. Handlers live on
-		-- the container so moving between the arrow buttons doesn't re-trigger.
-		pad.Active = true
-		pad.MouseEnter:Connect(beginNudgeHover)
-		pad.MouseLeave:Connect(endNudgeHover)
+		-- Hovering anywhere over the cluster (arrows, gaps or the corner eye) hides
+		-- Studio's selection outline (arms + deselects the current selection);
+		-- leaving re-selects it. The handler lives on the wrapper so moving between
+		-- the arrow buttons and the eye never re-triggers.
+		padWrap.MouseEnter:Connect(beginNudgeHover)
+		padWrap.MouseLeave:Connect(endNudgeHover)
 
-		-- Visibility eye: sits in the D-Pad's empty top-right corner slot, so it
-		-- reads as the very top-right corner of the menu. Hover-hide is inherited
-		-- from the pad container (this corner is inside its bounds); clicking flips
-		-- the selection's Visible/Enabled. Icon is drawn (no external assets).
-		eyeBtn = createBtnVisual(pad, "")
+		-- Visibility eye: a checkbox-sized button centered on the D-Pad's top-right
+		-- corner (anchor .5,.5 at the pad's 1,0 point), so it reads as the very
+		-- corner of the menu. It lives in the hover wrapper, so hovering it hides
+		-- the selection like the arrows; clicking flips the selection Visible/Enabled.
+		eyeBtn = createBtnVisual(padWrap, "")
 		eyeBtn.AutomaticSize = Enum.AutomaticSize.None
-		eyeBtn.Size = UDim2.new(0, 24, 0, 24)
-		eyeBtn.AnchorPoint = Vector2.new(1, 0)
-		eyeBtn.Position = UDim2.new(1, 0, 0, 0)
+		eyeBtn.Size = UDim2.new(0, 16, 0, 16)
+		eyeBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+		eyeBtn.Position = UDim2.new(0, 88, 0, 8) -- pad's top-right corner, wrapper-local
 		do
 			local pc = eyeBtn:FindFirstChildOfClass("UIPadding")
-			if pc then pc:Destroy() end -- let the icon center in the square
+			if pc then pc:Destroy() end -- let the icon fill the square
 		end
 
-		-- Open eye: a stadium outline with a round pupil.
-		eyeOpenIcon = Instance.new("Frame")
-		eyeOpenIcon.BackgroundTransparency = 1
-		eyeOpenIcon.AnchorPoint = Vector2.new(0.5, 0.5)
-		eyeOpenIcon.Position = UDim2.new(0.5, 0, 0.5, 0)
-		eyeOpenIcon.Size = UDim2.new(0, 18, 0, 11)
-		eyeOpenIcon.Visible = false
-		eyeOpenIcon.Parent = eyeBtn
-		do
-			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(1, 0) -- fully rounded ends -> stadium
-			corner.Parent = eyeOpenIcon
-			local stroke = Instance.new("UIStroke")
-			stroke.Color = THEME.text
-			stroke.Thickness = 1.5
-			stroke.Parent = eyeOpenIcon
-			local pupil = Instance.new("Frame")
-			pupil.AnchorPoint = Vector2.new(0.5, 0.5)
-			pupil.Position = UDim2.new(0.5, 0, 0.5, 0)
-			pupil.Size = UDim2.new(0, 6, 0, 6)
-			pupil.BackgroundColor3 = THEME.text
-			pupil.BorderSizePixel = 0
-			pupil.Parent = eyeOpenIcon
-			local pc = Instance.new("UICorner")
-			pc.CornerRadius = UDim.new(1, 0)
-			pc.Parent = pupil
+		-- Two eye icons (open / closed), one shown at a time; mixed shows neither.
+		local function makeEyeIcon(asset)
+			local img = Instance.new("ImageLabel")
+			img.BackgroundTransparency = 1
+			img.AnchorPoint = Vector2.new(0.5, 0.5)
+			img.Position = UDim2.new(0.5, 0, 0.5, 0)
+			img.Size = UDim2.new(1, -2, 1, -2)
+			img.ScaleType = Enum.ScaleType.Fit
+			img.Image = asset
+			img.Visible = false
+			img.Parent = eyeBtn
+			return img
 		end
+		eyeOpenIcon = makeEyeIcon("rbxassetid://120266840106330")
+		eyeClosedIcon = makeEyeIcon("rbxassetid://82197194672698")
 
-		-- Closed eye: a single rounded horizontal line (the lowered lid).
-		eyeClosedIcon = Instance.new("Frame")
-		eyeClosedIcon.AnchorPoint = Vector2.new(0.5, 0.5)
-		eyeClosedIcon.Position = UDim2.new(0.5, 0, 0.5, 0)
-		eyeClosedIcon.Size = UDim2.new(0, 16, 0, 2)
-		eyeClosedIcon.BackgroundColor3 = THEME.text
-		eyeClosedIcon.BorderSizePixel = 0
-		eyeClosedIcon.Visible = false
-		eyeClosedIcon.Parent = eyeBtn
-		do
-			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(1, 0)
-			corner.Parent = eyeClosedIcon
-		end
-
-		eyeBtn.MouseEnter:Connect(function()
-			eyeBtn.BackgroundColor3 = THEME.btnHover
-			-- Pad hover normally already armed this (the eye is inside pad bounds);
-			-- arming again is a no-op when the selection is already hidden, and makes
-			-- the auto-deselect robust if the pad's enter didn't fire for this corner.
-			beginNudgeHover()
-		end)
+		eyeBtn.MouseEnter:Connect(function() eyeBtn.BackgroundColor3 = THEME.btnHover end)
 		eyeBtn.MouseLeave:Connect(function() eyeBtn.BackgroundColor3 = THEME.btn end)
 		eyeBtn.MouseButton1Click:Connect(function()
 			local ok, err = pcall(onEyeClick)
