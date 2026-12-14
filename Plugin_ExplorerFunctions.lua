@@ -239,6 +239,10 @@ local updateNudgeStatus       -- forward-declared; refreshes nudgeStatusLabel
 local updateNudgePageMode     -- forward-declared; shows the mode column vs Invert
 local nudgeRelayout           -- forward-declared; keeps the label below the controls
 local endNudgeHover           -- forward-declared; restores a hover-hidden selection
+local eyeBtn                  -- visibility-toggle eye button (set in renderPage)
+local eyeOpenIcon             -- drawn "open eye" icon (set in renderPage)
+local eyeClosedIcon           -- drawn "closed eye" icon (set in renderPage)
+local updateEyeButton         -- forward-declared; refreshes the eye icon to match state
 
 -- Viewport Editor state.
 local viewportTarget = {}     -- armed ViewportFrames (kept while deselected during hover)
@@ -1810,6 +1814,7 @@ end
 local function nudgeUIRefresh()
 	updateNudgeStatus()
 	updateNudgePageMode()
+	if updateEyeButton then updateEyeButton() end
 end
 
 -- Nudge every target (one undo step). While the cursor is over the D-Pad the
@@ -1865,6 +1870,89 @@ endNudgeHover = function()
 		if #kept > 0 then pcall(function() Selection:Set(kept) end) end
 	end
 	nudgeUIRefresh()
+end
+
+--============================================================
+-- Visibility eye button (top-right of the D-Pad)
+--   Reads the selected GUI element(s)' Visible/Enabled state and lets you flip
+--   it, so you can hide an overlapping element to check alignment without hand-
+--   toggling the property (and losing the hover-hidden view). It shares the
+--   D-Pad's hover-hide: the pad container's hover already covers this corner.
+--============================================================
+
+-- Which boolean property controls this instance's visibility: GuiObjects use
+-- Visible; LayerCollectors (ScreenGui / SurfaceGui / BillboardGui) and a few
+-- others (UIStroke, ...) use Enabled. Returns the name, or nil if neither.
+local function visProp(inst)
+	if isA(inst, "GuiObject") then return "Visible" end
+	local ok = pcall(function() return inst.Enabled end)
+	if ok then return "Enabled" end
+	return nil
+end
+
+-- Selected elements that expose a visibility property. Hover-aware: while the
+-- D-Pad hover has deselected the GuiObjects, fall back to the remembered set so
+-- the eye keeps tracking them (same trick as resolveNudgeTargets).
+local function eyeTargets()
+	local out = {}
+	for _, inst in ipairs(currentSelection()) do
+		if visProp(inst) then table.insert(out, inst) end
+	end
+	if #out == 0 then
+		for _, inst in ipairs(nudgeRestore) do
+			if stillValid(inst) and visProp(inst) then table.insert(out, inst) end
+		end
+	end
+	return out
+end
+
+-- Visibility state across the selection: "none" (nothing applicable), "on" (all
+-- shown), "off" (all hidden) or "mixed" (both present).
+local function eyeState()
+	local t = eyeTargets()
+	if #t == 0 then return "none" end
+	local anyOn, anyOff = false, false
+	for _, inst in ipairs(t) do
+		local ok, v = pcall(function() return inst[visProp(inst)] end)
+		if ok then
+			if v then anyOn = true else anyOff = true end
+		end
+	end
+	if anyOn and anyOff then return "mixed" end
+	if anyOn then return "on" end
+	return "off"
+end
+
+updateEyeButton = function()
+	if not eyeBtn then return end
+	local s = eyeState()
+	-- open eye when all shown, closed eye when all hidden, no icon (plain grey
+	-- background) when mixed or nothing applicable is selected.
+	eyeOpenIcon.Visible = (s == "on")
+	eyeClosedIcon.Visible = (s == "off")
+end
+
+-- Flip the selection's visibility. A consistent state toggles (shown <-> hidden);
+-- a mixed state is aligned to shown, so a single eye icon reappears.
+local function onEyeClick()
+	local t = eyeTargets()
+	if #t == 0 then return end
+	local s = eyeState()
+	-- "on" (all shown) -> hide; "off" or "mixed" -> show (mixed aligns to shown).
+	-- Note: can't use `cond and false or true` here (false is the "then" value).
+	local target
+	if s == "on" then
+		target = false
+	else
+		target = true
+	end
+	recorded("Toggle element visibility", function()
+		for _, inst in ipairs(t) do
+			local prop = visProp(inst)
+			if prop then pcall(function() inst[prop] = target end) end
+		end
+	end)
+	updateEyeButton()
 end
 
 --============================================================
@@ -2407,6 +2495,76 @@ TOOL_DEFS.ui_editor = {
 		pad.MouseEnter:Connect(beginNudgeHover)
 		pad.MouseLeave:Connect(endNudgeHover)
 
+		-- Visibility eye: sits in the D-Pad's empty top-right corner slot, so it
+		-- reads as the very top-right corner of the menu. Hover-hide is inherited
+		-- from the pad container (this corner is inside its bounds); clicking flips
+		-- the selection's Visible/Enabled. Icon is drawn (no external assets).
+		eyeBtn = createBtnVisual(pad, "")
+		eyeBtn.AutomaticSize = Enum.AutomaticSize.None
+		eyeBtn.Size = UDim2.new(0, 24, 0, 24)
+		eyeBtn.AnchorPoint = Vector2.new(1, 0)
+		eyeBtn.Position = UDim2.new(1, 0, 0, 0)
+		do
+			local pc = eyeBtn:FindFirstChildOfClass("UIPadding")
+			if pc then pc:Destroy() end -- let the icon center in the square
+		end
+
+		-- Open eye: a stadium outline with a round pupil.
+		eyeOpenIcon = Instance.new("Frame")
+		eyeOpenIcon.BackgroundTransparency = 1
+		eyeOpenIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+		eyeOpenIcon.Position = UDim2.new(0.5, 0, 0.5, 0)
+		eyeOpenIcon.Size = UDim2.new(0, 18, 0, 11)
+		eyeOpenIcon.Visible = false
+		eyeOpenIcon.Parent = eyeBtn
+		do
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0) -- fully rounded ends -> stadium
+			corner.Parent = eyeOpenIcon
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = THEME.text
+			stroke.Thickness = 1.5
+			stroke.Parent = eyeOpenIcon
+			local pupil = Instance.new("Frame")
+			pupil.AnchorPoint = Vector2.new(0.5, 0.5)
+			pupil.Position = UDim2.new(0.5, 0, 0.5, 0)
+			pupil.Size = UDim2.new(0, 6, 0, 6)
+			pupil.BackgroundColor3 = THEME.text
+			pupil.BorderSizePixel = 0
+			pupil.Parent = eyeOpenIcon
+			local pc = Instance.new("UICorner")
+			pc.CornerRadius = UDim.new(1, 0)
+			pc.Parent = pupil
+		end
+
+		-- Closed eye: a single rounded horizontal line (the lowered lid).
+		eyeClosedIcon = Instance.new("Frame")
+		eyeClosedIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+		eyeClosedIcon.Position = UDim2.new(0.5, 0, 0.5, 0)
+		eyeClosedIcon.Size = UDim2.new(0, 16, 0, 2)
+		eyeClosedIcon.BackgroundColor3 = THEME.text
+		eyeClosedIcon.BorderSizePixel = 0
+		eyeClosedIcon.Visible = false
+		eyeClosedIcon.Parent = eyeBtn
+		do
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0)
+			corner.Parent = eyeClosedIcon
+		end
+
+		eyeBtn.MouseEnter:Connect(function()
+			eyeBtn.BackgroundColor3 = THEME.btnHover
+			-- Pad hover normally already armed this (the eye is inside pad bounds);
+			-- arming again is a no-op when the selection is already hidden, and makes
+			-- the auto-deselect robust if the pad's enter didn't fire for this corner.
+			beginNudgeHover()
+		end)
+		eyeBtn.MouseLeave:Connect(function() eyeBtn.BackgroundColor3 = THEME.btn end)
+		eyeBtn.MouseButton1Click:Connect(function()
+			local ok, err = pcall(onEyeClick)
+			if not ok then warn("[ExplorerFunctions] " .. tostring(err)) end
+		end)
+
 		nudgeStatusLabel = Instance.new("TextLabel")
 		nudgeStatusLabel.BackgroundTransparency = 1
 		nudgeStatusLabel.Position = UDim2.new(0, 12, 0, 108)
@@ -2792,6 +2950,7 @@ Selection.SelectionChanged:Connect(function()
 	if loOverlay.Visible then showLayoutOrderMenu() end
 	if updateNudgeStatus then updateNudgeStatus() end
 	if updateNudgePageMode then updateNudgePageMode() end
+	if updateEyeButton then updateEyeButton() end
 	if updateViewportUI then updateViewportUI() end
 end)
 
